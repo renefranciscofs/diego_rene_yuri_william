@@ -7,3 +7,4 @@ ipykernel>=6.29
 kagglehub>=0.3
 scipy>=1.11
 scikit-learn>=1.4
+joblib>=1.4

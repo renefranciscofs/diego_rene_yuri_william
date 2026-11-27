@@ -5,7 +5,7 @@ mensagem de um cliente e infere a **intenção** por trás dela (problema técni
 produto, reembolso, cancelamento). Ao final do bloco, o sistema construído será também **atacado**
 (red team) para descobrir falhas de segurança — por isso a API já nasce com autenticação JWT.
 
-## Estado atual (TP3)
+## Estado atual (TP4)
 
 | Etapa | Status |
 |---|---|
@@ -19,6 +19,8 @@ produto, reembolso, cancelamento). Ao final do bloco, o sistema construído ser�
 | 8. Scan passivo com OWASP ZAP (findings médio/alto) | ✅ Concluída — `zap/` |
 | 9. TP3 · Tarefa 1 — regressão linear (pipeline completo, R²/RMSE, residual plot, Q-Q plot, limitações) | ✅ Concluída — `tp3/regressao.ipynb` (executado) |
 | 10. TP3 · Tarefa 6 — pergunta de classificação (classes, distribuição, justificativa ML supervisionado) | ✅ Concluída — `tp3/pergunta_classificacao.md` + `.pdf` (2 páginas) |
+| 11. TP4 — Treinamento do classificador de intenções: pipeline TF-IDF + LogisticRegression com GridSearchCV (3 parâmetros × 3 valores), matriz de confusão, precision/recall/F1 por classe, ROC-AUC (OvR) e comparação com baseline (classe mais frequente) | ✅ Concluída — `tp4/classificacao_intencoes.ipynb` (executado) |
+| 12. TP4 — Implantação: modelo salvo com joblib + endpoint `POST /classify` (JWT, `extra=forbid`) | ✅ Concluída — `fastapi/ml/` e `fastapi/routes/classify.py` |
 
 ## Dataset: Customer Support Ticket Dataset
 
@@ -55,13 +57,18 @@ balanceado e realista, e licença CC0 compatível com repositório público.
 │   ├── regressao.ipynb                # Tarefa 1: regressão linear (pipeline, R²/RMSE, resíduos, Q-Q)
 │   ├── pergunta_classificacao.md      # Tarefa 6: pergunta de classificação (classes, distribuição, justificativa)
 │   └── pergunta_classificacao.pdf     # mesma entrega em PDF (2 páginas)
+├── tp4/                               # treinamento do classificador (TP4)
+│   └── classificacao_intencoes.ipynb  # TF-IDF + LR, GridSearchCV, métricas, baseline, exportação joblib
 ├── fastapi/                           # código-fonte da API (etapas 4 e 6)
 │   ├── main.py                        # ponto de entrada (uvicorn main:app --reload)
 │   ├── requirements.txt               # dependências da API e dos testes (isoladas das do EDA)
 │   ├── .env.example                   # variáveis de ambiente esperadas (JWT_SECRET_KEY, ...)
 │   ├── SECURITY.md                    # decisões de hardening OWASP Top 10
-│   ├── routes/                        # endpoints: health, auth, predict
+│   ├── routes/                        # endpoints: health, auth, predict, classify
 │   ├── models/                        # schemas Pydantic de entrada/saída
+│   ├── ml/                            # artefatos do modelo (TP4)
+│   │   ├── normalization.py           # normalização de texto compartilhada treino ↔ /classify
+│   │   └── intent_classifier.joblib   # pipeline TF-IDF + LR treinado (salvo com joblib)
 │   └── security/                      # JWT, OAuth2, headers, rate limit, ownership, usuários
 ├── tests/
 │   └── test.py                        # testes de segurança da API (etapa 7)
@@ -138,8 +145,15 @@ Endpoints disponíveis (docs interativas em `http://127.0.0.1:8000/docs`):
 - `POST /predict` — protegido por Bearer token; recebe `ticket_subject`/`ticket_description` e
   retorna a intenção prevista, dentre as 5 classes de `Ticket Type` do dataset (`Technical issue`,
   `Billing inquiry`, `Product inquiry`, `Refund request`, `Cancellation request` — ver
-  `models/predict.py::Intent`). Ainda é um placeholder: a integração com o modelo de classificação
-  será feita em etapa futura.
+  `models/predict.py::Intent`). Continua como placeholder de contrato — a inferência real vive
+  em `/classify` (TP4).
+- `POST /classify` — protegido por Bearer token; recebe `text` (descrição livre do ticket) e
+  retorna `intent` (enum `Intent`) + `probability`. Usa o pipeline TF-IDF + regressão logística
+  treinado no TP4 (`fastapi/ml/intent_classifier.joblib`), aplicando a mesma normalização do
+  treino (`fastapi/ml/normalization.py`). **Atenção:** o dataset é sintético e o rótulo é
+  independente do texto (ver "TP4 — classificação de intenções" abaixo) — as predições atuais
+  estão no nível do acaso (~20%) e devem ser tratadas como tal até o retreinamento com dados
+  reais.
 
 ### Testes de segurança
 
@@ -156,6 +170,9 @@ pytest tests/test.py -v
 | `test_predict_without_token` | `POST /predict` sem `Authorization` | `401` |
 | `test_cannot_access_resource_of_another_user` | `ensure_owner` com dono diferente do usuário autenticado | `404` (não revela existência do recurso) |
 | `test_predict_rejects_extra_body_field` | body com campo extra (`is_admin`) | `422` (mass assignment bloqueado por `extra=forbid`) |
+| `test_classify_without_token` | `POST /classify` sem `Authorization` | `401` |
+| `test_classify_returns_intent_with_probability` | `POST /classify` com token válido | `200`; `intent` ∈ enum `Intent` e `0 ≤ probability ≤ 1` |
+| `test_classify_rejects_extra_body_field` | body com campo extra (`is_admin`) | `422` |
 
 ## Scan passivo OWASP ZAP (resumo)
 
@@ -229,6 +246,45 @@ request`) balanceadas (19,3%–20,7%; baseline aleatório ≈ 20%). A regressão
 (rótulos nominais sem ordem; saída contínua ≠ probabilidade); o plano do T2 usa TF-IDF +
 regressão logística multinomial/Naive Bayes/SVM, com F1 macro como métrica principal e
 integração no `/predict` já auditado.
+
+## TP4 — classificação de intenções (resumo)
+
+O TP4 treina o classificador planejado no TP3 e o implanta na API — notebook executado em
+`tp4/classificacao_intencoes.ipynb` e endpoint `POST /classify` em `fastapi/routes/classify.py`.
+
+**Resultado central: o dataset sintético não carrega sinal de intenção.** O pipeline
+TF-IDF + regressão logística multinomial foi treinado, otimizado com `GridSearchCV` e avaliado
+com matriz de confusão, precision/recall/F1 por classe e ROC-AUC (OvR) — e o desempenho ficou
+**no nível do acaso (~20%)**, não por defeito do pipeline, mas porque o rótulo `Ticket Type` é
+**independente do texto e de toda coluna observável** (χ²: p mínimo = 0,34; Cramér V ≤ 0,06).
+Evidências no notebook: palavras-chave anti-alinhadas ("refund" aparece *mais* em
+`Technical issue`), templates idênticos nas 5 classes, e **controle positivo** — com um rótulo
+sintético que de fato depende do texto, o mesmo pipeline atinge **F1 macro 0,987 na CV**.
+
+| Modelo (teste, n = 1.694) | Accuracy | F1 macro | ROC-AUC (OvR) |
+|---|---:|---:|---:|
+| Baseline — classe mais frequente | 0,2072 | 0,0687 | — |
+| Complement Naive Bayes | 0,2037 | 0,2037 | 0,4994 |
+| SVM linear (LinearSVC) | 0,2048 | 0,2047 | 0,4953 |
+| Regressão Logística (default) | 0,2025 | 0,2020 | 0,4963 |
+| Regressão Logística (melhor da grade) | 0,2001 | 0,1998 | 0,4948 |
+
+A baseline vence em accuracy e o modelo em F1 macro — **ambos no platô de ausência de
+informação**: com o rótulo independente da entrada, o ótimo de Bayes é a própria baseline, e a
+diferença observada é o comportamento esperado de um classificador ~aleatório contra um que
+chuta a classe modal.
+
+**GridSearchCV** (3 parâmetros × 3 valores = 27 combinações, CV 5-fold estratificada, `f1_macro`):
+melhores parâmetros **`clf__C=10.0`**, **`clf__solver=newton-cg`**, **`tfidf__ngram_range=(1,3)`**.
+O ganho na CV (+0,0097 sobre o default 0,1998 ± 0,0069) está **dentro da faixa de ruído** — não
+configura melhoria real, como o diagnóstico previa.
+
+**Implantação.** O pipeline completo foi salvo com `joblib` em
+`fastapi/ml/intent_classifier.joblib` (1,4 MB) e serve o endpoint `POST /classify` (JWT,
+`extra=forbid`), que aplica a mesma normalização do treino (`fastapi/ml/normalization.py`). O
+artefato é um pipeline válido: quando um dataset real rotulado substituir o sintético, basta
+reexecutar o notebook. Implicação para o bloco: o agente de IA herda hoje um modelo ~aleatório —
+alvo documentado para a etapa de red team e para o retreinamento com dados reais.
 
 ## DFD
 ![alt text](others/DFD.png)

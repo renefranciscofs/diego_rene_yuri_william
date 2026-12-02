@@ -6,3 +6,7 @@ __pycache__/
 .env
 .DS_Store
 .pytest_cache
+# Agente (TP5)
+agente/.env
+agente/memoria.db
+agente/__pycache__/

@@ -1,0 +1,13 @@
+# Prova de persistência da memória (SQLiteSession) entre processos
+# Gerado em: Tue Dec  1 00:39:38 UTC 2026
+# Nota: valida a CAMADA DE MEMÓRIA sem o LLM (o VM não alcança a OpenAI).
+# Os turnos completos com o modelo devem ser rodados na máquina do aluno (ver README).
+
+$ python persist_probe.py write    # processo 1 (grava e encerra)
+[PROCESSO 1 - ESCRITA] gravei e li de volta 2 itens no SQLite (/tmp/prova_memoria.db)
+
+$ python persist_probe.py read     # processo 2, SEPARADO (lê o que ficou em disco)
+[PROCESSO 2 - LEITURA] processo reaberto; recuperei 2 itens persistidos:
+   1. user: Oi, meu nome é William e meu pedido é o 4821.
+   2. assistant: Olá, William! Anotei o pedido 4821.
+[PROVA] pedido 4821 lembrado entre processos ✅

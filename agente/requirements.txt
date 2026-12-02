@@ -1,0 +1,8 @@
+# Agente de atendimento (TP5) — isolado das dependências do EDA/API.
+openai-agents>=0.2
+requests>=2.31
+pydantic>=2.7
+python-dotenv>=1.0
+# para subir o CRM simulado (mock_crm.py)
+fastapi>=0.115
+uvicorn[standard]>=0.30

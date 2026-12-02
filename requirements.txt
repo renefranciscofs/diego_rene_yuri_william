@@ -7,6 +7,7 @@ ipykernel>=6.29
 kagglehub>=0.3
 scipy>=1.11
 scikit-learn>=1.4
+joblib>=1.4
 
 # --- API (fastapi/) — também usadas no deploy do Render (render.yaml) ---
 fastapi>=0.115

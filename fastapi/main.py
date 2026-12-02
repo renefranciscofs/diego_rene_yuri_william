@@ -1,7 +1,7 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from routes import auth, health, predict
+from routes import auth, classify, health, predict
 from security.config import ALLOWED_ORIGINS
 from security.headers import SecurityHeadersMiddleware
 
@@ -29,3 +29,4 @@ app.add_middleware(SecurityHeadersMiddleware)
 app.include_router(health.router)
 app.include_router(auth.router)
 app.include_router(predict.router)
+app.include_router(classify.router)

@@ -12,3 +12,6 @@ joblib>=1.4
 # testes (tests/)
 pytest>=8.0
 httpx>=0.27
+# agente de atendimento (tp5/)
+anthropic>=0.72
+requests>=2.32

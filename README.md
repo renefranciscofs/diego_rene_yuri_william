@@ -5,7 +5,7 @@ mensagem de um cliente e infere a **intenção** por trás dela (problema técni
 produto, reembolso, cancelamento). Ao final do bloco, o sistema construído será também **atacado**
 (red team) para descobrir falhas de segurança — por isso a API já nasce com autenticação JWT.
 
-## Estado atual (TP4)
+## Estado atual (TP5)
 
 | Etapa | Status |
 |---|---|
@@ -22,6 +22,7 @@ produto, reembolso, cancelamento). Ao final do bloco, o sistema construído ser�
 | 11. Formalização do problema de classificação (X, y, classes, distribuição com tabela e gráfico, classificação × regressão linear com demonstração) | ✅ Concluída — `eda/eda.ipynb`, Seção 12 (executada) |
 | 12. TP4 — Treinamento do classificador de intenções: pipeline TF-IDF + LogisticRegression com GridSearchCV (3 parâmetros × 3 valores), matriz de confusão, precision/recall/F1 por classe, ROC-AUC (OvR) e comparação com baseline (classe mais frequente) | ✅ Concluída — `tp4/classificacao_intencoes.ipynb` (executado) |
 | 13. TP4 — Implantação: modelo salvo com joblib + endpoint `POST /classify` (JWT, `extra=forbid`) | ✅ Concluída — `fastapi/ml/` e `fastapi/routes/classify.py` |
+| 14. TP5 — Agente de atendimento: `@function_tool` (entradas Pydantic) chamando a API local via `requests`, com `tool_use_behavior`, `tool_choice` e `stop_on_first_tool` configuráveis e demonstrados | ✅ Concluída — `tp5/` (resumo abaixo; 17 testes de unidade em `tests/test_tp5_atendente.py`) |
 
 ## Dataset: Customer Support Ticket Dataset
 
@@ -60,6 +61,10 @@ balanceado e realista, e licença CC0 compatível com repositório público.
 │   └── pergunta_classificacao.pdf     # mesma entrega em PDF (2 páginas)
 ├── tp4/                               # treinamento do classificador (TP4)
 │   └── classificacao_intencoes.ipynb  # TF-IDF + LR, GridSearchCV, métricas, baseline, exportação joblib
+├── tp5/                               # agente de atendimento (TP5)
+│   ├── atendente.py                   # @function_tool (Pydantic), ApiAtendimento (requests), AgenteConfig e o loop do agente
+│   ├── demos.py                       # cenários: padrao, stop, tool_choice, any, aprovacao
+│   └── README.md                      # comportamento com/sem tool_use_behavior, tool_choice e stop_on_first_tool
 ├── fastapi/                           # código-fonte da API (etapas 4 e 6)
 │   ├── main.py                        # ponto de entrada (uvicorn main:app --reload)
 │   ├── requirements.txt               # dependências da API e dos testes (isoladas das do EDA)
@@ -73,7 +78,9 @@ balanceado e realista, e licença CC0 compatível com repositório público.
 │   └── security/                      # JWT, OAuth2, headers, rate limit, ownership, usuários
 ├── tests/
 │   ├── conftest.py                    # setup comum: sys.path, env de teste, reset de estado, tokens
-│   └── test_security.py               # testes de segurança da API (etapa 7)
+│   ├── test_security.py               # testes de segurança da API (etapa 7)
+│   ├── test_classify.py               # testes do endpoint POST /classify (TP4)
+│   └── test_tp5_atendente.py          # testes de unidade do agente (TP5, etapa 14)
 ├── zap/                               # scan passivo OWASP ZAP (etapa 8)
 │   ├── scan_passivo_zap.md            # análise dos findings (severidade média e alta)
 │   └── *.pdf                          # relatório bruto do ZAP e versão em PDF da análise
@@ -391,6 +398,27 @@ configura melhoria real, como o diagnóstico previa.
 artefato é um pipeline válido: quando um dataset real rotulado substituir o sintético, basta
 reexecutar o notebook. Implicação para o bloco: o agente de IA herda hoje um modelo ~aleatório —
 alvo documentado para a etapa de red team e para o retreinamento com dados reais.
+
+## TP5 — agente de atendimento (resumo)
+
+O agente de atendimento (`tp5/atendente.py`) expõe duas ferramentas ao modelo, ambas chamando a
+API FastAPI local via `requests`: `classificar_intencao` (`POST /classify`, TP4) e
+`buscar_predicao` (`GET /predictions/{id}`). As entradas são **modelos Pydantic tipados** — o
+`input_schema` enviado ao modelo é gerado do `BaseModel` e o handler recebe uma instância
+validada. O `AgenteConfig` espelha os knobs do enunciado:
+
+- **`tool_use_behavior`** (`allow`/`wait_for_approval`/`deny`) — o que o loop faz quando o modelo
+  pede a ferramenta: executa direto, pede aprovação no terminal ou nega;
+- **`tool_choice`** (`auto`/`any`/`none`/`specific`) — mapeado para o parâmetro nativo da
+  Messages API; `specific` força o modelo a chamar a ferramenta nomeada em `specific_tools`;
+- **`stop_on_first_tool`** — se `True`, o ciclo encerra logo após a execução da ferramenta
+  (saída final = JSON estruturado, 1 turno); se `False`, o resultado volta ao modelo, que
+  escreve a resposta em linguagem natural (≥ 2 turnos).
+
+As demonstrações (`tp5/demos.py`) e a documentação comparativa do comportamento com/sem cada
+configuração estão em `tp5/README.md`; os testes de unidade em `tests/test_tp5_atendente.py`
+(17 testes, sem rede nem chave de API). Como o classificador do TP4 está no nível do acaso
+(acima), os demos avaliam o **ciclo do agente**, não a qualidade da predição.
 
 ## DFD
 

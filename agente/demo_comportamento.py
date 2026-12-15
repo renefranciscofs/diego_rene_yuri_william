@@ -45,7 +45,7 @@ def demo_tool_use_behavior() -> None:
     print(
         "\nLeitura: no PADRÃO, final_output é uma frase cordial redigida "
         "pelo LLM depois da tool. Com stop_on_first_tool, final_output é a "
-        "string crua retornada pela tool (intent=... confidence=...), sem "
+        "string crua retornada pela tool (intent=... probability=...), sem "
         "segunda volta do modelo."
     )
 

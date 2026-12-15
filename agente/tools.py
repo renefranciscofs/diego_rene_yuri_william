@@ -3,8 +3,9 @@
 Duas ferramentas:
 
 1. `classificar_intencao` — a ferramenta de CLASSIFICAÇÃO. Chama o
-   endpoint POST /predict da API de atendimento (fastapi/) e devolve a
-   intenção inferida. É a ferramenta usada na demonstração de
+   endpoint POST /classify da API de atendimento (fastapi/), que serve o
+   modelo treinado no TP4 (TF-IDF + LogisticRegression), e devolve a
+   intenção inferida com a probabilidade da classe vencedora. É a ferramenta usada na demonstração de
    `tool_use_behavior="stop_on_first_tool"` e de `tool_choice`.
 
 2. `buscar_historico_pedidos` — a @function_tool ADICIONAL exigida pelo
@@ -27,13 +28,16 @@ from config import ATENDIMENTO_API_BASE, CRM_API_BASE, HTTP_TIMEOUT
 
 
 # --------------------------------------------------------------------------
-# Ferramenta 1: classificação de intenção (chama POST /predict)
+# Ferramenta 1: classificação de intenção (chama POST /classify)
 # --------------------------------------------------------------------------
 class ClassificacaoInput(BaseModel):
     """Inputs tipados da ferramenta de classificação (schema Pydantic).
 
-    Os limites (min/max_length) espelham os de PredictRequest em
-    fastapi/models/predict.py, para falhar cedo antes mesmo da chamada HTTP.
+    Assunto e descrição são concatenados em um único campo `text` antes
+    do envio, pois ClassifyRequest (fastapi/models/classify.py) recebe
+    apenas `text` (1..5000 caracteres). Os limites abaixo validam cedo,
+    antes mesmo da chamada HTTP; se o texto combinado exceder o limite da
+    API, o 422 resultante é tratado como erro legível pela tool.
     """
 
     ticket_subject: str = Field(
@@ -52,18 +56,17 @@ def classificar_intencao(dados: ClassificacaoInput) -> str:
     ou pedido, antes de formular a resposta."""
     try:
         token = obter_token()
+        texto = f"{dados.ticket_subject}. {dados.ticket_description}"
         resp = requests.post(
-            f"{ATENDIMENTO_API_BASE}/predict",
-            json=dados.model_dump(),
+            f"{ATENDIMENTO_API_BASE}/classify",
+            json={"text": texto},
             headers={"Authorization": f"Bearer {token}"},
             timeout=HTTP_TIMEOUT,
         )
         resp.raise_for_status()
         body = resp.json()
-        return (
-            f"intent={body['intent']} confidence={body['confidence']:.2f} "
-            f"prediction_id={body['id']}"
-        )
+        # /classify não grava histórico, logo não devolve prediction_id.
+        return f"intent={body['intent']} probability={body['probability']:.2f}"
     except requests.RequestException as exc:
         return f"[erro ao classificar: {exc}]"
 

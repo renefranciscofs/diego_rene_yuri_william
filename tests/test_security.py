@@ -302,3 +302,53 @@ def test_predict_with_token_without_sub_returns_401(client):
 
     assert response.status_code == 401
 
+
+# ---------------------------------------------------------------------------
+# 6. Headers de segurança — CSP em /docs + HSTS (findings ZAP fechados)
+# ---------------------------------------------------------------------------
+
+
+def test_docs_returns_200_and_swagger_html(client):
+    """O /docs customizado (assets locais) abre normalmente: 200 + HTML do
+    Swagger apontando para /static (não mais para o CDN externo)."""
+    response = client.get("/docs")
+
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/html")
+    body = response.text
+    assert "swagger-ui" in body
+    assert "/static/swagger-ui-bundle.js" in body
+    assert "/static/swagger-ui.css" in body
+    # Não deve mais carregar assets de CDN externo.
+    assert "cdn.jsdelivr.net" not in body
+
+
+def test_static_swagger_assets_served_locally(client):
+    """Os assets do Swagger são servidos pela própria API (mesma origem),
+    o que elimina a necessidade de SRI em recurso externo."""
+    js = client.get("/static/swagger-ui-bundle.js")
+    css = client.get("/static/swagger-ui.css")
+
+    assert js.status_code == 200
+    assert css.status_code == 200
+
+
+@pytest.mark.parametrize("make_request", [
+    lambda c: c.get("/docs"),
+    lambda c: login(c, "admin", "admin123"),
+])
+def test_csp_and_hsts_headers_present(client, make_request):
+    """Tanto /docs quanto /auth/token trazem Content-Security-Policy e
+    Strict-Transport-Security (HSTS). /docs não é mais exceção ao CSP."""
+    response = make_request(client)
+
+    assert "Content-Security-Policy" in response.headers
+    assert "Strict-Transport-Security" in response.headers
+
+    csp = response.headers["Content-Security-Policy"]
+    assert "default-src 'none'" in csp
+    assert "frame-ancestors 'none'" in csp
+
+    hsts = response.headers["Strict-Transport-Security"]
+    assert "max-age=" in hsts
+

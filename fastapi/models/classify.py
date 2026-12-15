@@ -14,8 +14,10 @@ class ClassifyRequest(StrictBaseModel):
 
 
 class ClassifyResponse(BaseModel):
-    """Resposta de POST /classify: a intenção prevista (enum Intent) e a
-    probabilidade atribuída pelo modelo à classe vencedora."""
+    """Resposta de POST /classify: o id da predição gravada no histórico do
+    usuário (consultável em GET /predictions/{id}), a intenção prevista
+    (enum Intent) e a probabilidade atribuída pelo modelo à classe vencedora."""
 
+    id: str
     intent: Intent
     probability: float = Field(..., ge=0.0, le=1.0)

@@ -19,8 +19,9 @@ da conversa em **memória persistente** entre execuções.
 As ferramentas:
 
 - **`classificar_intencao`** (classificação) — inputs `ClassificacaoInput`
-  (`ticket_subject`, `ticket_description`). Chama `POST /predict` da API
-  deste repositório (pasta `fastapi/`).
+  (`ticket_subject`, `ticket_description`). Chama `POST /classify` da API
+  deste repositório (pasta `fastapi/`), que serve o modelo treinado no TP4;
+  assunto e descrição são enviados concatenados no campo `text`.
 - **`buscar_historico_pedidos`** (adicional) — inputs
   `HistoricoPedidosInput` (`cliente_id: int`, `incluir_cancelados: bool`).
   Chama o CRM simulado (`mock_crm.py`) via `requests`.
@@ -76,7 +77,7 @@ python demo_comportamento.py
 | Config | O que acontece após a tool de classificação | `final_output` |
 |---|---|---|
 | **Padrão** (`run_llm_again`) | O LLM roda **de novo** com o resultado da tool e redige a resposta. | Frase cordial em linguagem natural (ex.: *"Entendi, parece um problema técnico de conexão. Vou te ajudar..."*). |
-| `stop_on_first_tool` | O ciclo **encerra** assim que a primeira tool retorna; o LLM não roda de novo. | A **string crua** da tool (ex.: `intent=Technical issue confidence=0.00 prediction_id=...`). |
+| `stop_on_first_tool` | O ciclo **encerra** assim que a primeira tool retorna; o LLM não roda de novo. | A **string crua** da tool (ex.: `intent=Product inquiry probability=0.40`). |
 
 **Quando usar cada um:** `stop_on_first_tool` é ideal quando a tool já
 produz a saída final desejada (ex.: um classificador cujo rótulo é a

@@ -1,25 +1,18 @@
 from passlib.context import CryptContext
+from sqlmodel import Session, select
+
+from models.user import User
 
 pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
 
-# Base de usuários em memória (dict Python, não um banco de dados).
-# Nota sobre injeção de SQL / SQLModel: como o acesso abaixo é um
-# `dict.get(username)` — e não uma query SQL montada por concatenação de
-# string — não há superfície de SQL injection aqui hoje. Quando esta
-# base for substituída por persistência real (ver README/SECURITY.md),
-# use SQLModel com queries parametrizadas via `session.exec(select(User)
-# .where(User.username == username))`, nunca SQL cru com f-string/`%`.
-_FAKE_USERS_DB = {
-    "admin": {
-        "username": "admin",
-        "hashed_password": pwd_context.hash("admin123"),
-    },
+# Usuários de demonstração, usados apenas como SEED da tabela `user`
+# (sqlite_database.seed_users, no startup). Só o hash bcrypt é gravado no
+# banco; as senhas de demonstração são as mesmas documentadas no README.
+SEED_USERS: dict[str, str] = {
+    "admin": pwd_context.hash("admin123"),
     # Segundo usuário de demonstração, necessário para exercitar a checagem
     # de ownership (BOLA) entre usuários distintos em GET /predictions/{id}.
-    "analista": {
-        "username": "analista",
-        "hashed_password": pwd_context.hash("analista123"),
-    },
+    "analista": pwd_context.hash("analista123"),
 }
 
 
@@ -27,12 +20,14 @@ def verify_password(plain_password: str, hashed_password: str) -> bool:
     return pwd_context.verify(plain_password, hashed_password)
 
 
-def authenticate_user(username: str, password: str) -> dict | None:
-    user = _FAKE_USERS_DB.get(username)
-    if not user or not verify_password(password, user["hashed_password"]):
+def get_user(session: Session, username: str) -> User | None:
+    # Query parametrizada pelo SQLModel (bind parameter): sem superfície de
+    # SQL injection — nunca montar SQL com f-string/% a partir do username.
+    return session.exec(select(User).where(User.username == username)).first()
+
+
+def authenticate_user(session: Session, username: str, password: str) -> User | None:
+    user = get_user(session, username)
+    if not user or not verify_password(password, user.hashed_password):
         return None
     return user
-
-
-def get_user(username: str) -> dict | None:
-    return _FAKE_USERS_DB.get(username)

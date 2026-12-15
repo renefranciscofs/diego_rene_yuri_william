@@ -6,6 +6,10 @@ passlib[bcrypt]>=1.7
 bcrypt<4.0
 python-multipart>=0.0.9
 python-dotenv>=1.0
+# rate limit de POST /auth/token (TP2, Questão 6)
+slowapi>=0.1.9
+# persistência SQLite (TP2, Questão 2): fastapi/sqlite_database.py
+sqlmodel>=0.0.22
 # classificação de intenção (POST /classify, tp4/classificacao_intencoes.ipynb)
 scikit-learn>=1.4
 joblib>=1.4

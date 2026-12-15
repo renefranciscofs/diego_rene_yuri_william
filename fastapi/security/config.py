@@ -56,6 +56,15 @@ ALLOWED_ORIGINS = [
 
 # --- 3. Rate limiting (POST /auth/token) ---
 # Ver security/rate_limit.py para a justificativa completa da escolha
-# destes valores (5 tentativas / 60s, por IP e por username).
-AUTH_RATE_LIMIT_MAX_ATTEMPTS = int(os.getenv("AUTH_RATE_LIMIT_MAX_ATTEMPTS", "5"))
+# destes valores. O limite por cliente (IP) é do SlowAPI, fixo em
+# "10/minute" (routes/auth.py); estas variáveis controlam o complemento
+# por username, com o mesmo padrão: 10 tentativas / 60s.
+AUTH_RATE_LIMIT_MAX_ATTEMPTS = int(os.getenv("AUTH_RATE_LIMIT_MAX_ATTEMPTS", "10"))
 AUTH_RATE_LIMIT_WINDOW_SECONDS = int(os.getenv("AUTH_RATE_LIMIT_WINDOW_SECONDS", "60"))
+
+# --- 4. Persistência (SQLite via SQLModel) ---
+# URL do banco. Vazio = padrão fastapi/database.db, resolvido a partir de
+# __file__ em sqlite_database.py (independe do cwd — funciona igual com
+# `uvicorn main:app` dentro de fastapi/ e com `--app-dir fastapi` no
+# Render). Os testes apontam para um arquivo temporário via esta variável.
+DATABASE_URL = os.getenv("DATABASE_URL", "").strip() or None

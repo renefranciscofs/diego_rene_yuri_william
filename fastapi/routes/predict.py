@@ -1,25 +1,29 @@
-from threading import Lock
-from uuid import uuid4
-
 from fastapi import APIRouter, Depends, HTTPException, status
+from sqlmodel import Session, select
 
+from models.prediction import Prediction
 from models.predict import Intent, PredictRequest, PredictResponse
 from models.user import User
 from security.oauth2 import get_current_user
 from security.ownership import ensure_owner
+from sqlite_database import get_session
 
 router = APIRouter(tags=["predict"])
 
-# Histórico de predições em memória: {prediction_id: {"owner": ..., "response": ...}}.
-# Mesma ressalva de security/users.py — será trocado por persistência real
-# (SQLModel) em etapa futura. IDs são UUID4 (não sequenciais), o que já
-# dificulta a enumeração; a checagem de ownership em GET /predictions/{id}
-# é o controle de BOLA propriamente dito.
-_PREDICTIONS: dict[str, dict] = {}
-_lock = Lock()
-
+# Histórico de predições persistido no SQLite (tabela `prediction`, ver
+# sqlite_database.py), com `owner_id` = id do usuário autenticado. IDs são
+# UUID4 (não sequenciais), o que já dificulta a enumeração; a checagem de
+# ownership em GET /predictions/{id} é o controle de BOLA propriamente dito.
 
 _AUTH_ERRORS = {401: {"description": "Token ausente, inválido ou expirado"}}
+
+
+def _to_response(prediction: Prediction) -> PredictResponse:
+    return PredictResponse(
+        id=prediction.id,
+        intent=Intent(prediction.intent),
+        confidence=prediction.confidence,
+    )
 
 
 @router.post(
@@ -33,23 +37,46 @@ _AUTH_ERRORS = {401: {"description": "Token ausente, inválido ou expirado"}}
 def predict(
     request: PredictRequest,
     current_user: User = Depends(get_current_user),
+    session: Session = Depends(get_session),
 ) -> PredictResponse:
     """Infere a intenção de um ticket e grava a predição no histórico do
-    usuário autenticado.
+    usuário autenticado (tabela `prediction`, `owner_id = current_user.id`).
 
     **Placeholder:** o modelo de classificação ainda não foi integrado. A
     resposta é sempre `intent="Technical issue"` com `confidence=0.0` — o
     0.0 indica que não houve inferência real (ver `PredictResponse`).
     """
-    response = PredictResponse(
-        id=str(uuid4()), intent=Intent.TECHNICAL_ISSUE, confidence=0.0
+    prediction = Prediction(
+        owner_id=current_user.id,
+        source="predict",
+        text=f"{request.ticket_subject}. {request.ticket_description}",
+        intent=Intent.TECHNICAL_ISSUE.value,
+        confidence=0.0,
     )
-    with _lock:
-        _PREDICTIONS[response.id] = {
-            "owner": current_user.username,
-            "response": response,
-        }
-    return response
+    session.add(prediction)
+    session.commit()
+    session.refresh(prediction)
+    return _to_response(prediction)
+
+
+@router.get(
+    "/predictions",
+    response_model=list[PredictResponse],
+    responses=_AUTH_ERRORS,
+)
+def list_predictions(
+    current_user: User = Depends(get_current_user),
+    session: Session = Depends(get_session),
+) -> list[PredictResponse]:
+    """Lista as predições do usuário autenticado (mais recentes primeiro).
+    A query filtra por `owner_id`, então predições de outros usuários
+    nunca aparecem."""
+    predictions = session.exec(
+        select(Prediction)
+        .where(Prediction.owner_id == current_user.id)
+        .order_by(Prediction.created_at.desc())
+    ).all()
+    return [_to_response(p) for p in predictions]
 
 
 @router.get(
@@ -63,15 +90,16 @@ def predict(
 def get_prediction(
     prediction_id: str,
     current_user: User = Depends(get_current_user),
+    session: Session = Depends(get_session),
 ) -> PredictResponse:
     """Retorna uma predição do histórico, somente se pertencer ao usuário
     autenticado (checagem BOLA)."""
-    record = _PREDICTIONS.get(prediction_id)
-    if record is None:
+    prediction = session.get(Prediction, prediction_id)
+    if prediction is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Recurso não encontrado",
         )
     # Checagem BOLA: mesmo 404 do caso "não existe" — ver security/ownership.py.
-    ensure_owner(record["owner"], current_user)
-    return record["response"]
+    ensure_owner(prediction.owner_id, current_user)
+    return _to_response(prediction)

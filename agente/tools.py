@@ -65,8 +65,11 @@ def classificar_intencao(dados: ClassificacaoInput) -> str:
         )
         resp.raise_for_status()
         body = resp.json()
-        # /classify não grava histórico, logo não devolve prediction_id.
-        return f"intent={body['intent']} probability={body['probability']:.2f}"
+        # /classify grava a predição no histórico (SQLite) e devolve o id.
+        return (
+            f"intent={body['intent']} probability={body['probability']:.2f} "
+            f"prediction_id={body.get('id')}"
+        )
     except requests.RequestException as exc:
         return f"[erro ao classificar: {exc}]"
 

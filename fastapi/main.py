@@ -1,3 +1,5 @@
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from slowapi import _rate_limit_exceeded_handler
@@ -7,11 +9,23 @@ from routes import auth, classify, health, predict
 from security.config import ALLOWED_ORIGINS
 from security.headers import SecurityHeadersMiddleware
 from security.rate_limit import limiter
+from sqlite_database import init_db
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    # Persistência (TP2, Questão 2): cria as tabelas `user` e `prediction`
+    # no SQLite (fastapi/database.db, gerado em runtime) e faz o seed
+    # idempotente dos usuários de demonstração — ver sqlite_database.py.
+    init_db()
+    yield
+
 
 app = FastAPI(
     title="Sistema de Atendimento ao Cliente com IA",
     description="API que infere a intenção por trás de um ticket de suporte.",
     version="0.1.0",
+    lifespan=lifespan,
 )
 
 # Rate limit com SlowAPI (TP2, Questão 6): POST /auth/token aceita no máximo

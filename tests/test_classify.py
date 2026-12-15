@@ -77,6 +77,6 @@ def test_classify_accepts_valid_input(client, admin_headers):
 
     assert response.status_code == 200
     body = response.json()
-    assert set(body) == {"intent", "probability"}
+    assert set(body) == {"id", "intent", "probability"}
     assert body["intent"] in {e.value for e in Intent}
     assert 0.0 <= body["probability"] <= 1.0

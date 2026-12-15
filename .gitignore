@@ -10,3 +10,7 @@ __pycache__/
 agente/.env
 agente/memoria.db
 agente/__pycache__/
+
+# Banco SQLite da API (gerado em runtime por fastapi/sqlite_database.py)
+fastapi/database.db
+*.db

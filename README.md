@@ -161,20 +161,21 @@ conta própria.
 
 | Módulo | Responsabilidade |
 |---|---|
-| `main.py` | Cria a app FastAPI, registra os middlewares (CORS, headers de segurança) e inclui os routers. |
+| `main.py` | Cria a app FastAPI, registra os middlewares (CORS, headers de segurança) e inclui os routers; no startup (lifespan) cria as tabelas SQLite e faz o seed dos usuários. |
+| `sqlite_database.py` | **Persistência** — engine SQLModel/SQLite (`fastapi/database.db`, caminho relativo a `__file__`, sobrescrevível por `DATABASE_URL`; gerado em runtime, não versionado), `init_db()` (tabelas + seed idempotente) e `get_session` (dependência por requisição). |
 | **`routes/`** | **Camada HTTP** — define os endpoints e orquestra a requisição; não contém regras de segurança. |
 | `routes/health.py` | `GET /health` — verificação de disponibilidade (pública). |
 | `routes/auth.py` | `POST /auth/token` — login OAuth2 *password flow*; rate limit `@limiter.limit("10/minute")` (SlowAPI) e emite o JWT. |
-| `routes/predict.py` | `POST /predict` e `GET /predictions/{id}` — rotas protegidas por JWT; histórico de predições em memória com checagem de dono (BOLA). |
+| `routes/predict.py` | `POST /predict`, `GET /predictions` e `GET /predictions/{id}` — rotas protegidas por JWT; histórico de predições no SQLite (`owner_id`) com checagem de dono (BOLA). |
 | **`models/`** | **Contrato de dados** — schemas Pydantic de entrada e saída; sem lógica de negócio. |
 | `models/base.py` | `StrictBaseModel` (`extra="forbid"`): base de todo corpo de requisição — campo extra → `422`. |
 | `models/predict.py` | `Intent` (5 classes), `PredictRequest`, `PredictResponse` — contrato de `/predict` (abaixo). |
-| `models/token.py` / `models/user.py` | `Token` (resposta do login) e `User` (usuário autenticado repassado às rotas). |
+| `models/token.py` / `models/user.py` / `models/prediction.py` | `Token` (resposta do login); tabelas SQLModel `User` (`id`, `username` único, `hashed_password`; também o usuário autenticado repassado às rotas) e `Prediction` (`id` UUID4, `owner_id` FK → `user.id`, `source`, `text`, `intent`, `confidence`, `created_at`). |
 | **`security/`** | **Controles de segurança** reutilizáveis. |
 | `security/config.py` | Configuração central lida do `.env`, em seções: (1) autenticação JWT/OAuth2, (2) CORS, (3) rate limit. Nenhum outro módulo lê `os.getenv`. |
 | `security/jwt.py` | Emissão e validação do JWT (HS256, com expiração `exp`). |
 | `security/oauth2.py` | `OAuth2PasswordBearer` + `get_current_user`: dependency das rotas protegidas (`401` para token ausente/inválido/expirado). |
-| `security/users.py` | Base de usuários **em memória** (dict) e verificação de senha com bcrypt. |
+| `security/users.py` | Usuários de demonstração (seed, só hash bcrypt), busca parametrizada `select(User).where(User.username == ...)` e verificação de senha. |
 | `security/ownership.py` | `ensure_owner`: `404` quando o recurso pertence a outro usuário (BOLA). |
 | `security/rate_limit.py` | `limiter = Limiter(key_func=get_remote_address)` do SlowAPI (10 req/min por cliente em `/auth/token`, registrado em `main.py` com o handler de `RateLimitExceeded` → `429` + `Retry-After`) e complemento manual por username (10/60 s) contra credential stuffing distribuído. |
 | `security/headers.py` | Middleware de headers de segurança (HSTS, CSP, X-Frame-Options, ...). |
@@ -184,13 +185,15 @@ aparecem com a descrição de cada campo):
 
 - `GET /health` — verificação de disponibilidade, sem autenticação.
 - `POST /auth/token` — login (`OAuth2PasswordRequestForm`: `username`/`password`) e emissão de
-  token JWT. Usuários de demonstração: `admin` / `admin123` e `analista` / `analista123` (base
-  em memória, ver `security/users.py` — trocar por uma base real antes de produção).
+  token JWT. Usuários de demonstração: `admin` / `admin123` e `analista` / `analista123` (seed
+  na tabela `user` do SQLite no startup, ver `security/users.py` e `sqlite_database.py`).
 - `POST /predict` — protegido por Bearer token; contrato detalhado abaixo.
+- `GET /predictions` — protegido por Bearer token; lista só as predições do usuário autenticado
+  (filtro `owner_id`).
 - `GET /predictions/{prediction_id}` — protegido por Bearer token; retorna uma predição do
   histórico **somente se pertencer ao usuário autenticado** (caso contrário, `404` — BOLA).
 - `POST /classify` — protegido por Bearer token; recebe `text` (descrição livre do ticket) e
-  retorna `intent` (enum `Intent`) + `probability` (probabilidade da classe vencedora). Usa o
+  retorna `id` (predição gravada no histórico, com `owner_id`) + `intent` (enum `Intent`) + `probability` (probabilidade da classe vencedora). Usa o
   pipeline TF-IDF + regressão logística treinado no TP4 (`fastapi/ml/intent_classifier.joblib`),
   com a mesma normalização do treino (`fastapi/ml/normalization.py`). **Atenção:** o dataset é
   sintético e o rótulo é independente do texto (ver "TP4 — classificação de intenções" abaixo) —
@@ -257,8 +260,10 @@ pytest tests/ -v
 ```
 
 Os testes não dependem do `.env`: `tests/conftest.py` define `JWT_SECRET_KEY` e os limites de
-rate limit antes de importar a app e zera o estado em memória (storage do SlowAPI via
-`limiter.reset()`, contador por username e histórico de predições) antes de cada teste. Resultado atual: **49 passed**.
+rate limit antes de importar a app, aponta `DATABASE_URL` para um SQLite temporário (nunca toca
+`fastapi/database.db`) e zera o estado (storage do SlowAPI via `limiter.reset()`, contador por
+username e tabela `prediction`) antes de cada teste. `tests/test_persistence.py` cobre a
+persistência com `owner_id`, o seed idempotente, a listagem por dono e o 404 entre usuários. Resultado atual: **57 passed**.
 
 | Aspecto | Teste(s) em `tests/` | Esperado |
 |---|---|---|

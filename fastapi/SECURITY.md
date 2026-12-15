@@ -25,38 +25,46 @@ Projeto de Bloco.
 
 ### 1.2 SQLModel com queries parametrizadas (sem SQL raw)
 
-**Nota de aplicabilidade:** a API não possui, no estado atual, nenhuma
-camada de persistência em banco de dados. `security/users.py` usa um
-dicionário Python em memória (`_FAKE_USERS_DB`) como base de usuários de
-demonstração, e não há SQL de nenhum tipo no projeto — logo, não há
-superfície de SQL injection para corrigir hoje.
+A API persiste usuários e predições em **SQLite via SQLModel**
+(`sqlite_database.py`; TP2, Questão 2):
 
-Ainda assim, o código foi documentado (comentário em `security/users.py`)
-para deixar explícito o padrão a seguir assim que uma base de dados real for
-introduzida (próxima etapa natural, ao integrar o modelo de classificação
-com histórico de predições por usuário):
-
-- Usar **SQLModel** (ou SQLAlchemy Core/ORM) com queries construídas via
-  API do próprio ORM — ex. `session.exec(select(User).where(User.username
-  == username))` — nunca SQL montado por f-string/`%`/concatenação com
-  input do usuário.
-- Isso garante que os valores de entrada sejam sempre passados como
-  parâmetros vinculados (bind parameters) pelo driver do banco, eliminando a
-  classe de vulnerabilidade de SQL Injection (OWASP A03:2021).
+- Banco `fastapi/database.db`, caminho resolvido a partir de `__file__` (não
+  do cwd), sobrescrevível por `DATABASE_URL`. É gerado em runtime no startup
+  (lifespan em `main.py`: `create_all` + seed idempotente dos usuários de
+  demonstração) e **não é versionado** (`.gitignore`). Os testes usam um
+  arquivo temporário. No Render (plano free, disco efêmero) o banco é
+  recriado a cada deploy/restart.
+- Tabelas: `user` (`id`, `username` único, `hashed_password` bcrypt — a
+  senha em texto puro nunca é gravada) e `prediction` (`id` UUID4,
+  `owner_id` FK → `user.id`, `source`, `text`, `intent`, `confidence`,
+  `created_at`). `PRAGMA foreign_keys=ON` em cada conexão.
+- Sessão por requisição via `Depends(get_session)`; o login e
+  `get_current_user` carregam o usuário com
+  `session.exec(select(User).where(User.username == username))`, e
+  `POST /predict` / `POST /classify` gravam a predição com
+  `owner_id = current_user.id`.
+- Toda query é construída pela API do SQLModel, que envia os valores como
+  **bind parameters** — nunca SQL montado por f-string/`%`/concatenação
+  com input do usuário —, eliminando a classe de SQL Injection (OWASP
+  A03:2021). Há teste (`tests/test_persistence.py`) com payload clássico
+  `admin' OR '1'='1` no login → `401`.
 
 ### 1.3 Verificação de ownership (BOLA) nas rotas que retornam recursos por ID
 
-Criado `security/ownership.py::ensure_owner(resource_owner_username,
-current_user)` e aplicado em `GET /predictions/{prediction_id}`
-(`routes/predict.py`, adicionada na etapa de testes). Padrão de uso com uma futura camada de persistência:
+`security/ownership.py::ensure_owner(resource_owner_id, current_user)` é
+aplicado em `GET /predictions/{prediction_id}` (`routes/predict.py`), sobre a
+predição lida do SQLite:
 
 ```python
-ticket = session.exec(select(Ticket).where(Ticket.id == ticket_id)).first()
-if ticket is None:
+prediction = session.get(Prediction, prediction_id)
+if prediction is None:
     raise HTTPException(status_code=404, detail="Recurso não encontrado")
-ensure_owner(ticket.owner_username, current_user)  # checagem BOLA
-return ticket
+ensure_owner(prediction.owner_id, current_user)  # checagem BOLA
+return prediction
 ```
+
+`GET /predictions` (listagem) filtra na própria query
+(`WHERE owner_id = current_user.id`), então nunca retorna predições alheias.
 
 A função responde com `404` (não `403`) quando o usuário autenticado não é o
 dono do recurso, para não confirmar a um atacante que o ID existe mas

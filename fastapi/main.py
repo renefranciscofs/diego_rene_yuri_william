@@ -1,15 +1,27 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from slowapi import _rate_limit_exceeded_handler
+from slowapi.errors import RateLimitExceeded
 
 from routes import auth, classify, health, predict
 from security.config import ALLOWED_ORIGINS
 from security.headers import SecurityHeadersMiddleware
+from security.rate_limit import limiter
 
 app = FastAPI(
     title="Sistema de Atendimento ao Cliente com IA",
     description="API que infere a intenção por trás de um ticket de suporte.",
     version="0.1.0",
 )
+
+# Rate limit com SlowAPI (TP2, Questão 6): POST /auth/token aceita no máximo
+# 10 requisições/minuto por cliente (IP) — @limiter.limit("10/minute") em
+# routes/auth.py. O `limiter` é criado em security/rate_limit.py como
+# Limiter(key_func=get_remote_address), para evitar import circular entre
+# main.py e routes/auth.py; aqui ele é registrado na app e o estouro do
+# limite (RateLimitExceeded) vira HTTP 429 com Retry-After.
+app.state.limiter = limiter
+app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 
 # CORS: allowlist explícita de origens configurada via ALLOWED_ORIGINS
 # (.env). allow_credentials=False porque a autenticação é via Bearer

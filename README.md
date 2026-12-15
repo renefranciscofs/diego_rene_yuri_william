@@ -14,7 +14,7 @@ produto, reembolso, cancelamento). Ao final do bloco, o sistema construído ser�
 | 3. Hipóteses sobre as intenções dos usuários | ✅ Concluída — 5 exploratórias + 6 testes formais (Mann-Whitney e qui-quadrado) no notebook |
 | 4. API FastAPI + JWT (`/health`, `/auth/token`, `/predict`, `/predictions/{id}`) | ✅ Estrutura inicial — `fastapi/` (responsabilidades dos módulos e contrato de `/predict` documentados abaixo) |
 | 5. DFD com trust boundaries + tríade CIA | ✅ Concluída — `others/` (alinhados à implementação atual, trust boundaries nomeadas TB1–TB3) |
-| 6. Hardening OWASP Top 10 na API (headers, CORS, rate limit, `extra=forbid`) | ✅ Concluída — `fastapi/SECURITY.md` |
+| 6. Hardening OWASP Top 10 na API (headers, CORS, rate limit SlowAPI 10/min, `extra=forbid`) | ✅ Concluída — `fastapi/SECURITY.md` |
 | 7. Testes de segurança automatizados (pytest) | ✅ Concluída — `tests/test_security.py` (22 testes) |
 | 8. Scan passivo com OWASP ZAP (findings médio/alto) | ✅ Concluída — `zap/` |
 | 9. TP3 · Tarefa 1 — regressão linear (pipeline completo, R²/RMSE, residual plot, Q-Q plot, limitações) | ✅ Concluída — `tp3/regressao.ipynb` (executado) |
@@ -149,7 +149,8 @@ uvicorn main:app --reload      # ainda dentro de fastapi/
 
 > Também defina `ALLOWED_ORIGINS` (origens de CORS autorizadas) e, opcionalmente,
 > `JWT_EXPIRE_MINUTES` e `AUTH_RATE_LIMIT_MAX_ATTEMPTS`/`AUTH_RATE_LIMIT_WINDOW_SECONDS` no
-> `.env` — valores padrão e justificativa em [`fastapi/SECURITY.md`](fastapi/SECURITY.md).
+> `.env` (limite complementar por username, padrão 10/60 s; o limite por cliente é o do
+> SlowAPI, fixo em `10/minute`) — valores padrão e justificativa em [`fastapi/SECURITY.md`](fastapi/SECURITY.md).
 
 #### Organização do código e responsabilidades
 
@@ -163,7 +164,7 @@ conta própria.
 | `main.py` | Cria a app FastAPI, registra os middlewares (CORS, headers de segurança) e inclui os routers. |
 | **`routes/`** | **Camada HTTP** — define os endpoints e orquestra a requisição; não contém regras de segurança. |
 | `routes/health.py` | `GET /health` — verificação de disponibilidade (pública). |
-| `routes/auth.py` | `POST /auth/token` — login OAuth2 *password flow*; aplica rate limit e emite o JWT. |
+| `routes/auth.py` | `POST /auth/token` — login OAuth2 *password flow*; rate limit `@limiter.limit("10/minute")` (SlowAPI) e emite o JWT. |
 | `routes/predict.py` | `POST /predict` e `GET /predictions/{id}` — rotas protegidas por JWT; histórico de predições em memória com checagem de dono (BOLA). |
 | **`models/`** | **Contrato de dados** — schemas Pydantic de entrada e saída; sem lógica de negócio. |
 | `models/base.py` | `StrictBaseModel` (`extra="forbid"`): base de todo corpo de requisição — campo extra → `422`. |
@@ -175,7 +176,7 @@ conta própria.
 | `security/oauth2.py` | `OAuth2PasswordBearer` + `get_current_user`: dependency das rotas protegidas (`401` para token ausente/inválido/expirado). |
 | `security/users.py` | Base de usuários **em memória** (dict) e verificação de senha com bcrypt. |
 | `security/ownership.py` | `ensure_owner`: `404` quando o recurso pertence a outro usuário (BOLA). |
-| `security/rate_limit.py` | Limite de tentativas em `/auth/token` (`429` + `Retry-After`). |
+| `security/rate_limit.py` | `limiter = Limiter(key_func=get_remote_address)` do SlowAPI (10 req/min por cliente em `/auth/token`, registrado em `main.py` com o handler de `RateLimitExceeded` → `429` + `Retry-After`) e complemento manual por username (10/60 s) contra credential stuffing distribuído. |
 | `security/headers.py` | Middleware de headers de segurança (HSTS, CSP, X-Frame-Options, ...). |
 
 Endpoints disponíveis (docs interativas em `http://127.0.0.1:8000/docs`, onde os schemas abaixo
@@ -256,8 +257,8 @@ pytest tests/ -v
 ```
 
 Os testes não dependem do `.env`: `tests/conftest.py` define `JWT_SECRET_KEY` e os limites de
-rate limit antes de importar a app e zera o estado em memória (rate limit e histórico de
-predições) antes de cada teste. Resultado atual: **30 passed**.
+rate limit antes de importar a app e zera o estado em memória (storage do SlowAPI via
+`limiter.reset()`, contador por username e histórico de predições) antes de cada teste. Resultado atual: **49 passed**.
 
 | Aspecto | Teste(s) em `tests/` | Esperado |
 |---|---|---|
@@ -270,7 +271,9 @@ predições) antes de cada teste. Resultado atual: **30 passed**.
 | | `test_predict_rejects_invalid_input` (ausente, vazio, > 200 chars, tipo errado) | `422` apontando o campo |
 | | `test_predict_accepts_valid_input` | `200` com apenas `id`/`intent`/`confidence` |
 | | `test_predict_placeholder_contract` | contrato do placeholder: `Technical issue` com `confidence = 0.0` |
-| Rate limiting | `test_login_rate_limit_returns_429_after_limit` | 5× `401`, 6ª tentativa `429` + `Retry-After: 60` (mesmo com senha correta) |
+| Rate limiting (SlowAPI, 10/min) | `test_login_rate_limit_returns_429_after_limit` | 10× `401`, 11ª tentativa `429` + `Retry-After` (mesmo com senha correta) |
+| | `test_login_rate_limit_is_per_client` | limite é por cliente: outro IP continua conseguindo logar |
+| | `test_login_rate_limit_by_username_blocks_distributed_attack` | 10 tentativas na mesma conta vindas de IPs diferentes → 11ª `429` (complemento por username) |
 | Rota protegida — token **ausente** | `test_predict_without_token_returns_401`, `test_get_prediction_without_token_returns_401` | `401` `Not authenticated` + `WWW-Authenticate: Bearer` |
 | Rota protegida — token **inválido** | `test_predict_with_invalid_token_returns_401` (malformado / assinatura forjada) | `401` |
 | | `test_predict_with_alg_none_token_returns_401` (`"alg": "none"`, sem assinatura) | `401` |

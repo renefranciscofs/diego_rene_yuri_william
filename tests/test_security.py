@@ -9,7 +9,9 @@ import json
 from datetime import timedelta
 
 import pytest
+from fastapi.testclient import TestClient
 
+from main import app
 from security.jwt import create_access_token
 
 VALID_TICKET = {
@@ -155,27 +157,62 @@ def test_predict_placeholder_contract(client, admin_headers):
 
 
 # ---------------------------------------------------------------------------
-# 4. Rate limiting — POST /auth/token (5 tentativas / 60s)
+# 4. Rate limiting — POST /auth/token (SlowAPI, 10/minute por cliente)
 # ---------------------------------------------------------------------------
 
 
 def test_login_rate_limit_returns_429_after_limit(client):
-    # As 5 primeiras tentativas (limite configurado) são processadas
-    # normalmente — aqui com senha errada, simulando brute force.
-    for _ in range(5):
+    # As 10 primeiras requisições (limite "10/minute" do SlowAPI) são
+    # processadas normalmente — aqui com senha errada, simulando brute force.
+    for _ in range(10):
         response = login(client, "admin", "senha-errada")
         assert response.status_code == 401
 
-    # A 6ª é bloqueada antes mesmo de verificar a senha — inclusive com a
-    # senha correta, o que mostra que o atacante não ganha nada insistindo.
+    # A 11ª é bloqueada pelo SlowAPI antes mesmo de verificar a senha —
+    # inclusive com a senha correta, o que mostra que o atacante não ganha
+    # nada insistindo.
     blocked = login(client, "admin", "admin123")
 
+    assert blocked.status_code == 429
+    assert "Rate limit exceeded" in blocked.json()["error"]
+    assert "10 per 1 minute" in blocked.json()["error"]
+    assert "Retry-After" in blocked.headers
+    assert "access_token" not in blocked.json()
+
+
+def test_login_rate_limit_is_per_client(client):
+    """O limite do SlowAPI é por cliente (IP): estourar o limite de um IP
+    não bloqueia outro cliente."""
+    for _ in range(10):
+        login(client, "admin", "senha-errada")
+    assert login(client, "admin", "admin123").status_code == 429
+
+    other_client = TestClient(app, client=("203.0.113.7", 50000))
+    response = other_client.post(
+        "/auth/token", data={"username": "analista", "password": "analista123"}
+    )
+    assert response.status_code == 200
+
+
+def test_login_rate_limit_by_username_blocks_distributed_attack(client):
+    """Complemento manual: 10 tentativas/60s por username, mesmo vindas de
+    IPs diferentes (credential stuffing distribuído)."""
+    for i in range(10):
+        attacker = TestClient(app, client=(f"198.51.100.{i}", 50000))
+        response = attacker.post(
+            "/auth/token", data={"username": "admin", "password": "senha-errada"}
+        )
+        assert response.status_code == 401
+
+    attacker = TestClient(app, client=("198.51.100.99", 50000))
+    blocked = attacker.post(
+        "/auth/token", data={"username": "admin", "password": "admin123"}
+    )
     assert blocked.status_code == 429
     assert blocked.json()["detail"] == (
         "Muitas tentativas de login. Tente novamente em instantes."
     )
     assert blocked.headers["Retry-After"] == "60"
-    assert "access_token" not in blocked.json()
 
 
 # ---------------------------------------------------------------------------

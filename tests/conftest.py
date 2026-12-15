@@ -10,7 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "fastapi"))
 # load_dotenv() não sobrescreve variáveis já definidas, então o .env local
 # não interfere nos testes.
 os.environ["JWT_SECRET_KEY"] = "test-secret-key-somente-para-pytest"
-os.environ["AUTH_RATE_LIMIT_MAX_ATTEMPTS"] = "5"
+os.environ["AUTH_RATE_LIMIT_MAX_ATTEMPTS"] = "10"
 os.environ["AUTH_RATE_LIMIT_WINDOW_SECONDS"] = "60"
 
 import pytest
@@ -23,13 +23,15 @@ from security import rate_limit
 
 @pytest.fixture(autouse=True)
 def reset_state():
-    """Zera o estado em memória (contadores de rate limit e histórico de
-    predições) antes e depois de cada teste, para que os testes sejam
-    independentes da ordem de execução."""
-    rate_limit._attempts_by_key.clear()
+    """Zera o estado em memória (rate limit do SlowAPI, contador por
+    username e histórico de predições) antes e depois de cada teste, para
+    que os testes sejam independentes da ordem de execução. Sem isso o
+    storage em memória do SlowAPI acumularia logins entre testes e
+    estouraria o limite de 10/min."""
+    rate_limit.reset_rate_limits()
     predict_route._PREDICTIONS.clear()
     yield
-    rate_limit._attempts_by_key.clear()
+    rate_limit.reset_rate_limits()
     predict_route._PREDICTIONS.clear()
 
 

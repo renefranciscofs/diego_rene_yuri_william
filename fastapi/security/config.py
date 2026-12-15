@@ -56,6 +56,8 @@ ALLOWED_ORIGINS = [
 
 # --- 3. Rate limiting (POST /auth/token) ---
 # Ver security/rate_limit.py para a justificativa completa da escolha
-# destes valores (5 tentativas / 60s, por IP e por username).
-AUTH_RATE_LIMIT_MAX_ATTEMPTS = int(os.getenv("AUTH_RATE_LIMIT_MAX_ATTEMPTS", "5"))
+# destes valores. O limite por cliente (IP) é do SlowAPI, fixo em
+# "10/minute" (routes/auth.py); estas variáveis controlam o complemento
+# por username, com o mesmo padrão: 10 tentativas / 60s.
+AUTH_RATE_LIMIT_MAX_ATTEMPTS = int(os.getenv("AUTH_RATE_LIMIT_MAX_ATTEMPTS", "10"))
 AUTH_RATE_LIMIT_WINDOW_SECONDS = int(os.getenv("AUTH_RATE_LIMIT_WINDOW_SECONDS", "60"))

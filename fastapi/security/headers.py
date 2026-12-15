@@ -32,17 +32,21 @@ externa; sem CDN, não há subresource externo a verificar).
 A política:
 
     default-src 'none'; base-uri 'none'; frame-ancestors 'none';
-    script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline';
-    img-src 'self' data:; connect-src 'self'
+    form-action 'none'; script-src 'self' 'unsafe-inline';
+    style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'
 
 Diretriz por diretriz:
 
 - ``default-src 'none'`` — nega tudo por padrão (postura secure by
   default). Para as respostas JSON da API, essa é efetivamente a política
   inteira: nenhum recurso é carregado.
-- ``base-uri 'none'`` / ``frame-ancestors 'none'`` — bloqueiam
-  injeção de ``<base>`` e enquadramento da página (clickjacking),
-  reforçando o ``X-Frame-Options``.
+- ``base-uri 'none'`` / ``frame-ancestors 'none'`` / ``form-action 'none'``
+  — bloqueiam injeção de ``<base>``, enquadramento da página
+  (clickjacking, reforçando o ``X-Frame-Options``) e o envio de
+  ``<form>`` para qualquer destino. Essas três diretivas NÃO usam
+  ``default-src`` como fallback, por isso são declaradas explicitamente
+  (o ``/docs`` não submete formulários de navegação; a autorização do
+  Swagger usa ``fetch`` coberto por ``connect-src``).
 - ``script-src 'self' 'unsafe-inline'`` — ``'self'`` libera o
   ``swagger-ui-bundle.js`` local; ``'unsafe-inline'`` é necessário porque
   o HTML gerado por ``get_swagger_ui_html`` do FastAPI inclui um bloco
@@ -75,6 +79,7 @@ _CSP = (
     "default-src 'none'; "
     "base-uri 'none'; "
     "frame-ancestors 'none'; "
+    "form-action 'none'; "
     "script-src 'self' 'unsafe-inline'; "
     "style-src 'self' 'unsafe-inline'; "
     "img-src 'self' data:; "

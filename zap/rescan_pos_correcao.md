@@ -30,43 +30,61 @@ corrigidos na origem, não apenas mitigados:
   verificar — o finding 2 deixa de existir na origem (finding 1/2 do ZAP não
   têm mais recurso aplicável).
 
-## Status do re-scan ZAP automatizado
+## Re-scan ZAP executado (passive scan)
 
-O OWASP ZAP (`ZAP.app` 2.17.0) está instalado nesta máquina, mas **o re-scan
-automatizado completo não pôde ser concluído neste ambiente**:
+O OWASP ZAP (`ZAP.app` 2.17.0, `/Applications/ZAP.app/Contents/Java/zap.sh`) foi
+executado em modo daemon **somente contra a API local** — nenhum host de
+terceiros/deploy foi varrido.
 
-- A porta padrão do daemon ZAP (`8090`) já estava ocupada por outra ferramenta
-  (Burp Suite) em execução.
-- A inicialização do daemon ZAP em modo `-silent` (sem atualização de add-ons)
-  não estabilizou de forma rápida/confiável no tempo disponível, e a política do
-  ambiente é **não instalar nada pesado** (ex.: imagem Docker do `zap-baseline`,
-  ~1 GB) por conta própria.
-
-Portanto, **o re-scan ZAP completo deve ser rodado pelo usuário**, apontando o
-ZAP **apenas para a API local** (`uvicorn` em `localhost`, porta livre). Sugestão
-reprodutível:
+Como foi feito (reprodutível):
 
 ```bash
-# 1. Suba a API local (porta livre)
+# 1. API local em porta livre
 cd fastapi && .venv/bin/python -m uvicorn main:app --host 127.0.0.1 --port 8099
 
-# 2a. ZAP baseline via Docker (se disponível/permitido)
-docker run --rm --network host -t zaproxy/zap-stable \
-    zap-baseline.py -t http://127.0.0.1:8099/docs
+# 2. ZAP em daemon, modo -silent (sem baixar add-ons), porta livre 8091
+#    (a 8090 padrao estava ocupada por outra ferramenta nesta maquina)
+/Applications/ZAP.app/Contents/Java/zap.sh -daemon -silent \
+    -host 127.0.0.1 -port 8091 -config api.disablekey=true
 
-# 2b. ou pela GUI do ZAP: Quick Start -> Automated Scan -> http://127.0.0.1:8099
+# 3. Acessar as URLs do alvo pelo proxy do ZAP (dispara o passive scan),
+#    spider do alvo, aguardar a fila do pscan e exportar o relatorio HTML
+ZAP=http://127.0.0.1:8091 ; T=http://127.0.0.1:8099
+for u in /docs /openapi.json /static/swagger-ui-bundle.js /static/swagger-ui.css \
+         /static/favicon.png /health ; do
+  curl -s -o /dev/null "$ZAP/JSON/core/action/accessUrl/?url=$T$u" ; done
+curl -s "$ZAP/JSON/spider/action/scan/?url=$T/"            # spider
+curl -s "$ZAP/OTHER/core/other/htmlreport/" -o zap/rescan_pos_correcao.html
 ```
 
-Espera-se que os alertas **"Content Security Policy (CSP) Header Not Set"** e
-**"Sub Resource Integrity Attribute Missing"** não apareçam mais para `/docs`.
+### Resultado
 
-## Evidência equivalente (curl)
+Relatório HTML exportado: [`zap/rescan_pos_correcao.html`](rescan_pos_correcao.html)
+(ZAP 2.17.0). Os dois findings originais **NÃO aparecem mais** para `/docs`:
 
-Enquanto o re-scan ZAP não é reexecutado, a eliminação dos findings é comprovada
-por `curl -I`/`curl -D -` contra a API local, mostrando o header
-`Content-Security-Policy` (e `Strict-Transport-Security` / HSTS) presentes em
-`/docs` e em `/auth/token`, e `/docs` respondendo `200` com HTML do Swagger que
-referencia apenas `/static` (sem `cdn.jsdelivr.net`).
+- "Content Security Policy (CSP) Header Not Set" — **ausente** (0 ocorrências).
+- "Sub Resource Integrity Attribute Missing" — **ausente** (0 ocorrências).
+
+Alertas que o ZAP ainda reporta (nenhum é um dos dois findings fechados):
+
+| Alerta | Risco | Nota |
+|---|---|---|
+| CSP: `script-src unsafe-inline` | Medium | Esperado/justificado: o HTML do Swagger inicializa via `<script>` inline (conteúdo variável; sem hash estável nem nonce exposto pelo FastAPI). Só aparece porque **o CSP agora existe** e é analisado. |
+| CSP: `style-src unsafe-inline` | Medium | Esperado/justificado: o Swagger UI injeta `<style>`/estilos inline em runtime. |
+| Timestamp Disclosure - Unix | Low | Falso-positivo: números no `swagger-ui-bundle.js` minificado interpretados como timestamps. |
+| Information Disclosure - Suspicious Comments | Informational | Comentário no template do Swagger (`SwaggerUIBundle is now available`). |
+| Modern Web Application | Informational | Apenas informativo (SPA detectada). |
+
+> Observação: o alerta "CSP: Failure to Define Directive with No Fallback" que
+> aparecia na primeira passada foi eliminado ao declarar `form-action 'none'`
+> explicitamente (essa diretiva não usa `default-src` como fallback).
+
+## Evidência complementar (curl)
+
+A presença do header `Content-Security-Policy` (e `Strict-Transport-Security` /
+HSTS) em `/docs` e `/auth/token`, com `/docs` respondendo `200` e HTML do Swagger
+referenciando apenas `/static` (sem `cdn.jsdelivr.net`), também está capturada via
+`curl` em:
 
 Evidência salva em: [`pentest/evidencias/headers_pos_fix.txt`](../pentest/evidencias/headers_pos_fix.txt)
 
@@ -84,8 +102,8 @@ CSP aplicada a toda a API:
 
 ```
 default-src 'none'; base-uri 'none'; frame-ancestors 'none';
-script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline';
-img-src 'self' data:; connect-src 'self'
+form-action 'none'; script-src 'self' 'unsafe-inline';
+style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'
 ```
 
 > `'unsafe-inline'` em `script-src`/`style-src` é necessário porque o HTML do

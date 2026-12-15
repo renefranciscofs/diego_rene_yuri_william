@@ -39,12 +39,12 @@ Não listada.
 	O ZAP detectou que a resposta da página /docs não contém o cabeçalho Content-Security-Policy.
 2.6. Por que é um problema
 	Uma CSP permite restringir quais scripts, estilos, imagens e outros recursos podem ser carregados pelo navegador. A ausência desse cabeçalho reduz uma camada de proteção contra determinados ataques, incluindo XSS e injeção de conteúdo. 
-2.7. Correção realizada
-	Adicionar um middleware que forneça uma política CSP apropriada. 
+2.7. Correção efetuada (CORRIGIDO)
+	O cabeçalho Content-Security-Policy passou a ser aplicado a TODAS as rotas da API, inclusive /docs. Em security/headers.py havia uma exceção que removia o CSP de /docs porque o Swagger UI carregava CSS/JS do CDN externo (cdn.jsdelivr.net) e o CSP restritivo deixaria a página em branco. Essa exceção foi REMOVIDA: os assets do Swagger agora são auto-hospedados em fastapi/static/ (swagger-ui-dist@5.36.0) e servidos pela própria API em /static, via rota /docs customizada (get_swagger_ui_html com swagger_js_url/swagger_css_url locais; docs_url=None desativa o /docs padrão). A CSP aplicada é:
+	default-src 'none'; base-uri 'none'; frame-ancestors 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'
+	O 'unsafe-inline' em script-src/style-src é necessário porque o HTML do Swagger inicializa via <script> inline e injeta estilos em runtime (conteúdo variável, sem hash estável nem nonce exposto pelo FastAPI); 'unsafe-eval' NÃO é usado. Detalhamento em fastapi/security/headers.py.
 2.8. Validação
-	Executar novamente o passive scan no ZAP. 
-2.9. Risco aceito, se não corrigido
-	O /docs está sendo utilizado apenas em desenvolvimento e não será exposto publicamente, o risco é temporariamente aceito. Para uma aplicação exposta, recomenda-se implementar CSP.
+	Evidência via curl mostrando o header presente em /docs (e /auth/token) em pentest/evidencias/headers_pos_fix.txt; teste automatizado em tests/test_security.py (test_csp_and_hsts_headers_present, test_docs_returns_200_and_swagger_html). Re-scan ZAP contra a API local documentado em zap/rescan_pos_correcao.md — o alerta não deve mais aparecer para /docs.
 
 Cross-Domain Misconfiguration 
 
@@ -84,12 +84,10 @@ Sub Resource Integrity Attribute Missing.
 	Os recursos externos carregados pelo Swagger UI não possuem o atributo integrity="..."
 4.6. Por que é um problema
 Subresource Integrity permite que o navegador verifique se o arquivo recebido de um servidor externo corresponde exatamente ao arquivo esperado. Sem SRI, se o conteúdo de um recurso externo fosse alterado, o navegador poderia carregar o conteúdo modificado.
-4.7. Correção realizada
-	Neste projeto, o finding está limitado ao ambiente de desenvolvimento e à interface Swagger UI. Não é necessária uma alteração na lógica ou nos mecanismos de autenticação da API para tratar esse alerta.
+4.7. Correção efetuada (CORRIGIDO)
+	O SRI (atributo integrity="...") só se aplica a recursos de ORIGEM EXTERNA (cross-origin), permitindo ao navegador verificar que o arquivo recebido de um servidor de terceiros corresponde ao esperado. A correção eliminou a dependência externa na raiz: o Swagger UI deixou de carregar CSS/JS do CDN jsDelivr e passou a servir esses arquivos da PRÓPRIA API, auto-hospedados em fastapi/static/ (swagger-ui-dist@5.36.0), referenciados como /static/swagger-ui-bundle.js e /static/swagger-ui.css. Como os recursos agora são de MESMA ORIGEM ('self'), não há mais subresource externo a verificar — o atributo integrity deixa de ser aplicável e o finding não tem mais recurso-alvo. (Para mesma origem, a integridade já é garantida pelo próprio controle do servidor; a CSP restritiva — ver finding 2 — limita script-src/style-src a 'self'.)
 4.8. Validação
-	A validação deve verificar especificamente a interface /docs.
-4.9. Risco aceito, se não corrigido
-	Como o finding está relacionado somente aos recursos da interface Swagger UI utilizada durante o desenvolvimento, o risco pode ser aceito quando /docs não estiver disponível publicamente em produção.
+	O corpo de /docs referencia apenas /static (sem cdn.jsdelivr.net) — ver pentest/evidencias/headers_pos_fix.txt e o teste tests/test_security.py::test_docs_returns_200_and_swagger_html (que verifica a ausência de "cdn.jsdelivr.net" e a presença dos assets locais). Re-scan ZAP contra a API local documentado em zap/rescan_pos_correcao.md.
 
 
 
